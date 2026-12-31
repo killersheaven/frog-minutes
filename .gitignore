@@ -1,0 +1,25 @@
+# All player-side input and derived material must remain private.
+.local/
+local-input/
+generated/
+**/generated/
+**/native-build/
+**/sdl-build/
+**/sdl-install/
+**/Windows-local/
+**/Linux-local/
+**/Android-local/
+**/saves/
+*.apk
+*.ipa
+*.so
+*.so.*
+*.dll
+*.exe
+*.obj
+*.o
+*.a
+*.lib
+*.p12
+*.jks
+__pycache__/
