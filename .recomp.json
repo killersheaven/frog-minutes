@@ -1,0 +1,34 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Frog Minutes",
+  "system": "Android",
+  "type": "recomp",
+  "original": {
+    "revision": "1.0.2",
+    "serial": "jp.co.artnw.kaerugoogleplay",
+    "sha1": "b8c0b6a6bfac8ab2681d3a3236e249b587dd3605",
+    "size": 37237512
+  },
+  "project": "Frog Minutes Recompiled",
+  "status": "in-progress",
+  "targets": [
+    "Windows",
+    "Linux",
+    "Android"
+  ],
+  "toolchain": "Custom ARM/Thumb static recompiler",
+  "approach": "Static recompilation with a native SDL3 host runtime; player-side code generation from the original APK.",
+  "maintainers": [
+    {
+      "name": "Killers' Heaven",
+      "link": "https://github.com/killersheaven"
+    }
+  ],
+  "links": [
+    {
+      "label": "Killers' Heaven",
+      "url": "https://killersheaven.com"
+    }
+  ],
+  "notes": "Android 13 Nova HUD, touch and audio owner-tested; Windows and Linux local candidates linked. Alpha source build kits generate the playable code locally from the player's own original APK. IPA and full compatibility testing remain future work."
+}

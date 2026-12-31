@@ -1,0 +1,29 @@
+{
+  "$schema": "https://recompa.app/schema/recompa.json",
+  "format": 1,
+  "kind": "port",
+  "name": "Frog Minutes Recompiled",
+  "game": "Frog Minutes",
+  "original_platform": "android",
+  "type": "recomp",
+  "description": "Native Frog Minutes project for Android 13 ARM64, with 16:9/4:3 and Fit/Fill. This manifest is staged for future catalog integration; the current alpha distributes source build kits, not a downloadable playable APK.",
+  "assets": [
+    {
+      "id": "original-apk",
+      "label": "Original Frog Minutes Android APK (1.0.2)",
+      "accepted": [
+        {
+          "sha1": "b8c0b6a6bfac8ab2681d3a3236e249b587dd3605",
+          "label": "Android 1.0.2",
+          "format": "apk"
+        }
+      ],
+      "zip_ok": false,
+      "romm": false,
+      "delivery": {
+        "mode": "in_app_picker",
+        "filename": "jp.co.artnw.kaerugoogleplay-1.apk"
+      }
+    }
+  ]
+}
