@@ -6,7 +6,7 @@
   "game": "Frog Minutes",
   "original_platform": "android",
   "type": "recomp",
-  "description": "Native Frog Minutes project for Android 13 ARM64, with 16:9/4:3 and Fit/Fill. This manifest is staged for future catalog integration; the current alpha distributes source build kits, not a downloadable playable APK.",
+  "description": "Native Frog Minutes host for Android 13 ARM64. Requires the original APK and a locally generated, exact-verified game module from the player-side Windows build kit. No game code is distributed in the host APK. Physical host test and public release pending.",
   "assets": [
     {
       "id": "original-apk",
@@ -23,6 +23,23 @@
       "delivery": {
         "mode": "in_app_picker",
         "filename": "jp.co.artnw.kaerugoogleplay-1.apk"
+      }
+    },
+    {
+      "id": "local-module",
+      "label": "Locally generated Frog Minutes game module (build it yourself; see HOST-ANDROID.md)",
+      "accepted": [
+        {
+          "sha1": "92b195aba6ea237435da41d101c48ee862833f9b",
+          "label": "Verified local module",
+          "format": "so"
+        }
+      ],
+      "zip_ok": false,
+      "romm": false,
+      "delivery": {
+        "mode": "in_app_picker",
+        "filename": "Frog-Minutes-Local-Module.so"
       }
     }
   ]
