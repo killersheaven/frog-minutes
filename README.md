@@ -2,12 +2,11 @@
 
 RECOMPILED BY KILLERS' HEAVEN, 2026
 
-Native host runtime and build tools for the original Android release of Frog Minutes, with 16:9 and native 4:3 game/HUD options, Fit/Fill, original sprites default, and platform-appropriate input.
+A native preservation project for Grasshopper Manufacture’s Frog Minutes, preserving the original art and touch-driven gameplay. Original sprites default, native 16:9 and 4:3 game/HUD, Fit/Fill display modes, and platform-appropriate input.
 
-This is a local-build source project, not a prebuilt game. Supply your own supported original Android 1.0.2 APK. Build locally using `build.py`; game code and the original frog-art icon are generated from your original file on your computer. No game data or translated code is stored in this repository. Do not redistribute locally generated game output. IPA support is a future goal.
+- [Android — on-device generation](docs/ANDROID.md): install the signed Android app, select your original 1.0.2 APK, and start. The first launch generates and verifies the native module locally; no separate module is required.
+- [Windows](docs/BUILD-WINDOWS.md) and [Linux](docs/BUILD-LINUX.md): source-only local-build kits.
 
-Build instructions: [Windows](docs/BUILD-WINDOWS.md), [Linux](docs/BUILD-LINUX.md), [Android](docs/BUILD-ANDROID.md).
-
-Android 13 Nova HUD, touch and sound confirmed on a local candidate; local Windows gameplay/control checks passed; Linux compile/link and synthetic decoder checks passed, physical test pending. Alpha compatibility and save testing continue.
+Requires the original Android 1.0.2 APK. No original or translated game code is distributed. Do not redistribute the locally generated game module. IPA support is future work.
 
 Frog Minutes © 2013 Planet G Co.,Ltd. / Grasshopper Manufacture. Unofficial fan preservation project, not affiliated with or endorsed by the original rights holders. Third-party notices are included.

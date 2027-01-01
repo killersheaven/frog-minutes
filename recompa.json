@@ -1,0 +1,29 @@
+{
+  "$schema": "https://recompa.app/schema/recompa.json",
+  "format": 1,
+  "kind": "port",
+  "name": "Frog Minutes Recompiled",
+  "game": "Frog Minutes",
+  "original_platform": "android",
+  "type": "recomp",
+  "description": "Grasshopper Manufacture’s Frog Minutes, recompiled by Killers’ Heaven for Android 13 and newer ARM64 devices. Select your original 1.0.2 APK and generate the native game locally on first launch. No separate module or game code is distributed.",
+  "assets": [
+    {
+      "id": "original-apk",
+      "label": "Original Frog Minutes Android APK (1.0.2)",
+      "accepted": [
+        {
+          "sha1": "b8c0b6a6bfac8ab2681d3a3236e249b587dd3605",
+          "label": "Android 1.0.2",
+          "format": "apk"
+        }
+      ],
+      "zip_ok": false,
+      "romm": false,
+      "delivery": {
+        "mode": "in_app_picker",
+        "filename": "jp.co.artnw.kaerugoogleplay-1.apk"
+      }
+    }
+  ]
+}

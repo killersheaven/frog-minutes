@@ -1,3 +1,6 @@
+#ifdef __ANDROID__
+#include <unistd.h>
+#endif
 /* A fake JavaVM / JNIEnv in guest memory, and host versions of the game's
  * Java classes (jp.co.artnw.kaerugoogleplay.*). There is no JVM: every
  * jobject is a handle into a host table, method calls are dispatched by
@@ -236,17 +239,27 @@ static int java_call(const char *cls, const char *name, const char *sig, uint32_
     if (!strcmp(name, "setKeepScreen") || !strcmp(name, "setIsPauseLifecycle")) return 1;
     if (!strcmp(name, "callFinish") || !strcmp(name, "finish")) { g_quit_requested = 1; return 1; }
     if (!strcmp(name, "writeFile")) {
-        /* writeFile(String name, byte[] data, int size) -> boolean */
         JObj *arr = obj((uint32_t)a->a[1]);
         const char *base = strrchr(jstr(a->a[0]), '/');
         base = base ? base + 1 : jstr(a->a[0]);
-        char host[1024]; snprintf(host, sizeof host, "%s%s", save_dir(), base);
-        FILE *f = fopen(host, "wb");
-        size_t n = arr ? (a->a[2] < arr->len ? (size_t)a->a[2] : arr->len) : 0;
-        *ret = f && arr && fwrite(gstr(arr->data), 1, n, f) == n;
-        if (f) fclose(f);
-        LOG("save: wrote %s (%zu bytes)", host, n);
-        return 1;
+        char host[1024]; int hlen=snprintf(host,sizeof host,"%s%s",save_dir(),base);
+        *ret=0;
+        if(!arr || !*base || !strcmp(base,".") || !strcmp(base,"..") || hlen<0 || hlen>=(int)sizeof host || a->a[2]>arr->len) {LOG("save: invalid write request");return 1;}
+        size_t n=(size_t)a->a[2];
+#ifdef __ANDROID__
+        char temp[1060]; int tlen=snprintf(temp,sizeof temp,"%s.tmp.XXXXXX",host);
+        if(tlen<0||tlen>=(int)sizeof temp){LOG("save: temp path too long");return 1;}
+        int fd=mkstemp(temp); FILE *f=fd>=0?fdopen(fd,"wb"):NULL;
+        if(!f){if(fd>=0){close(fd);unlink(temp);}LOG("save: open failed");return 1;}
+        bool ok=fwrite(gstr(arr->data),1,n,f)==n && fflush(f)==0 && fsync(fd)==0;
+        if(fclose(f)!=0)ok=false;
+        if(ok)ok=rename(temp,host)==0;
+        if(!ok)unlink(temp);
+        *ret=ok;
+#else
+        FILE *f=fopen(host,"wb"); if(f){bool ok=fwrite(gstr(arr->data),1,n,f)==n && fflush(f)==0;if(fclose(f)!=0)ok=false;*ret=ok;}
+#endif
+        LOG("save: %s (%zu bytes)",*ret?"committed":"write failed",n); return 1;
     }
     if (!strcmp(name, "readFile")) {
         const char *base = strrchr(jstr(a->a[0]), '/');
@@ -254,12 +267,15 @@ static int java_call(const char *cls, const char *name, const char *sig, uint32_
         char host[1024]; snprintf(host, sizeof host, "%s%s", save_dir(), base);
         FILE *f = fopen(host, "rb");
         uint32_t o = jni_new_object(PKG "JA_File");
+        setfield(o,"dataArray",0); setfield(o,"length",0); setfield(o,"size",0);
         if (f) {
-            fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+            long n=-1; if(fseek(f,0,SEEK_END)==0) n=ftell(f);
+            if(n<0||n>32*1024*1024||fseek(f,0,SEEK_SET)!=0){fclose(f);LOG("save: read rejected");*ret=o;return 1;}
             uint32_t arr = new_array("[B", (uint32_t)n, 1);
             size_t got = fread(gstr(obj(arr)->data), 1, (size_t)n, f);
-            (void)got;
             fclose(f);
+            if(got!=(size_t)n){LOG("save: short read");*ret=o;return 1;}
+            LOG("save: read %zu bytes",got);
             setfield(o, "dataArray", arr);
             setfield(o, "length", (uint64_t)n);
             setfield(o, "size", (uint64_t)n); /* the save reader reads size */

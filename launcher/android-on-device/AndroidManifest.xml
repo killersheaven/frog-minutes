@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.killersheaven.frogminutes" android:versionCode="4" android:versionName="0.1.0-alpha">
+<uses-sdk android:minSdkVersion="33" android:targetSdkVersion="33"/>
+<uses-feature android:glEsVersion="0x00030000" android:required="true"/>
+<uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+<uses-feature android:name="android.hardware.gamepad" android:required="false"/>
+<uses-permission android:name="android.permission.VIBRATE"/>
+<application android:label="Frog Minutes" android:icon="@drawable/kh_icon" android:roundIcon="@drawable/kh_icon" android:allowBackup="false" android:extractNativeLibs="true" android:hardwareAccelerated="true" android:theme="@android:style/Theme.Material.NoActionBar" android:enableOnBackInvokedCallback="false">
+<activity android:name="com.killersheaven.frogminutes.FrogLauncherActivity" android:exported="true" android:screenOrientation="landscape">
+<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+</activity>
+<activity android:name="com.killersheaven.frogminutes.FrogGameActivity" android:process=":game" android:exported="false" android:screenOrientation="sensorLandscape" android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
+<meta-data android:name="SDL_ENV.SDL_ANDROID_TRAP_BACK_BUTTON" android:value="0"/>
+</activity>
+</application></manifest>

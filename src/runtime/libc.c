@@ -113,6 +113,7 @@ IMP(__android_log_print)
 #define MAX_FILES 64
 static FILE *files[MAX_FILES];
 static uint32_t file_token[MAX_FILES];
+static SDL_Mutex *stdio_lock;
 
 static FILE *hostfile(uint32_t g)
 {
@@ -139,35 +140,40 @@ IMP(fopen)
     const char *path = gstr(c->r[0]), *mode = gstr(c->r[1]);
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;
-    char host[1024];
-    snprintf(host, sizeof host, "%s%s", save_dir(), base);
-    char m[8]; snprintf(m, sizeof m, "%s%s", mode, strchr(mode, 'b') ? "" : "b");
-    FILE *f = fopen(host, m);
-    LOG("fopen(%s, %s) -> %s%s", path, mode, host, f ? "" : " (failed)");
+    char host[1024], m[8];
+    int hlen = snprintf(host, sizeof host, "%s%s", save_dir(), base);
+    int mlen = snprintf(m, sizeof m, "%s%s", mode, strchr(mode, 'b') ? "" : "b");
     c->r[0] = 0;
-    if (!f) return;
-    for (int i = 0; i < MAX_FILES; i++) if (!files[i]) {
-        files[i] = f;
-        if (!file_token[i]) file_token[i] = galloc_static(4);
-        c->r[0] = file_token[i];
-        return;
+    if (hlen < 0 || hlen >= (int)sizeof host || mlen < 0 || mlen >= (int)sizeof m) return;
+    SDL_LockMutex(stdio_lock);
+    int slot = -1;
+    for (int i=0; i<MAX_FILES; ++i) if (!files[i]) { slot=i; break; }
+    if (slot<0) { SDL_UnlockMutex(stdio_lock); LOG("stdio: file table full"); return; }
+    FILE *f = fopen(host, m);
+    if (f) {
+        files[slot]=f;
+        if (!file_token[slot]) file_token[slot]=galloc_static(4);
+        c->r[0]=file_token[slot];
     }
-    fclose(f);
+    SDL_UnlockMutex(stdio_lock);
+    if (!f) LOG("stdio: open failed");
 }
 IMP(fclose)
 {
-    for (int i = 0; i < MAX_FILES; i++) if (file_token[i] == c->r[0] && files[i]) { fclose(files[i]); files[i] = NULL; c->r[0] = 0; return; }
-    c->r[0] = (uint32_t)-1;
+    SDL_LockMutex(stdio_lock);
+    for (int i=0; i<MAX_FILES; ++i) if (file_token[i]==c->r[0] && files[i]) {
+        int rc=fclose(files[i]); files[i]=NULL; c->r[0]=(uint32_t)rc; SDL_UnlockMutex(stdio_lock); return;
+    }
+    SDL_UnlockMutex(stdio_lock); c->r[0]=(uint32_t)-1;
 }
-IMP(fwrite) { FILE *f = hostfile(arg(c, 3)); c->r[0] = f ? (uint32_t)fwrite(gstr(c->r[0]), c->r[1], c->r[2], f) : 0; }
-IMP(fseek) { FILE *f = hostfile(c->r[0]); c->r[0] = f ? (uint32_t)fseek(f, (int32_t)c->r[1], (int)c->r[2]) : (uint32_t)-1; }
+IMP(fwrite) { SDL_LockMutex(stdio_lock); FILE *f=hostfile(arg(c,3)); c->r[0]=f?(uint32_t)fwrite(gstr(c->r[0]),c->r[1],c->r[2],f):0; SDL_UnlockMutex(stdio_lock); }
+IMP(fseek) { SDL_LockMutex(stdio_lock); FILE *f=hostfile(c->r[0]); c->r[0]=f?(uint32_t)fseek(f,(int32_t)c->r[1],(int)c->r[2]):(uint32_t)-1; SDL_UnlockMutex(stdio_lock); }
 IMP(fprintf)
 {
-    char b[4096]; Args a = {c, 2, 0};
-    int n = gformat(b, sizeof b, c->r[1], &a);
-    FILE *f = hostfile(c->r[0]);
-    if (f) fputs(b, f);
-    c->r[0] = (uint32_t)n;
+    char b[4096]; Args a={c,2,0}; int n=gformat(b,sizeof b,c->r[1],&a);
+    SDL_LockMutex(stdio_lock); FILE *f=hostfile(c->r[0]);
+    c->r[0]=(f && n>=0 && n<(int)sizeof b && fputs(b,f)!=EOF)?(uint32_t)n:(uint32_t)-1;
+    SDL_UnlockMutex(stdio_lock);
 }
 
 /* ---- memory and strings ---- */
@@ -284,6 +290,16 @@ IMP(pthread_once)
 }
 
 typedef struct { uint32_t fn, arg; } ThreadStart;
+#ifdef __ANDROID__
+static SDL_AtomicInt guest_active;
+static bool guest_closing;
+bool frog_guest_workers_shutdown(void) {
+    SDL_LockMutex(global_lock); guest_closing=true; SDL_UnlockMutex(global_lock);
+    Uint64 until=SDL_GetTicks()+750;
+    while (SDL_GetAtomicInt(&guest_active)>0 && SDL_GetTicks()<until) SDL_Delay(10);
+    return SDL_GetAtomicInt(&guest_active)==0;
+}
+#endif
 static void glFinish_hook(void) { extern void gl_finish(void); gl_finish(); }
 static int SDLCALL thread_main(void *p)
 {
@@ -294,6 +310,9 @@ static int SDLCALL thread_main(void *p)
     CPU *c = cpu_current();
     guest_call(c, ts.fn, 1, &ts.arg);
     glFinish_hook();
+#ifdef __ANDROID__
+    SDL_AddAtomicInt(&guest_active,-1);
+#endif
     return 0;
 }
 static _Thread_local uint32_t self_id;
@@ -304,8 +323,19 @@ IMP(pthread_create)
 {
     ThreadStart *ts = (ThreadStart *)malloc(sizeof *ts);
     ts->fn = c->r[2]; ts->arg = c->r[3];
+#ifdef __ANDROID__
+    SDL_LockMutex(global_lock);
+    if (guest_closing) { SDL_UnlockMutex(global_lock); free(ts); c->r[0]=11; return; }
+    SDL_AddAtomicInt(&guest_active,1);
+    SDL_UnlockMutex(global_lock);
+#endif
     SDL_Thread *t = SDL_CreateThread(thread_main, "guest", ts);
-    if (!t) { free(ts); c->r[0] = 11; return; } /* EAGAIN */
+    if (!t) {
+#ifdef __ANDROID__
+        SDL_AddAtomicInt(&guest_active,-1);
+#endif
+        free(ts); c->r[0] = 11; return;
+    }
     SDL_DetachThread(t);
     SDL_LockMutex(global_lock);
     uint32_t id = next_tid++;
@@ -315,4 +345,4 @@ IMP(pthread_create)
 }
 IMP(pthread_self) { if (!self_id) self_id = (uint32_t)SDL_GetCurrentThreadID() | 0x40000000u; c->r[0] = self_id; }
 
-void libc_init(void) { global_lock = SDL_CreateMutex(); }
+void libc_init(void) { global_lock = SDL_CreateMutex(); stdio_lock=SDL_CreateMutex(); if(!global_lock||!stdio_lock) fatal("host mutex initialization failed"); }

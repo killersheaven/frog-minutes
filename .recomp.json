@@ -30,10 +30,10 @@
       "url": "https://killersheaven.com"
     }
   ],
-  "notes": "Android 13 Nova HUD, touch and audio owner-tested; Windows and Linux local candidates linked. A code-free Android host APK and verified player-side module builder are being tested; source-only build kits contain no translated game code. IPA and full compatibility testing remain future work.",
+  "notes": "Android ARM64/API33 runs on Nova from original APK-only local generation and compilation; no separate module required. Windows and Linux source kits generate native builds locally. Two Nova progress save/reload checks passed; extended-session and offline cold-start checks remain pending. IPA support is future work.",
   "launchers": [
     {
-      "path": "docs/HOST-ANDROID.md",
+      "path": "docs/ANDROID.md",
       "in": "repo",
       "format": "markdown"
     }

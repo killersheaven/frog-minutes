@@ -6,7 +6,7 @@
   "game": "Frog Minutes",
   "original_platform": "android",
   "type": "recomp",
-  "description": "Native Frog Minutes host for Android 13 ARM64. Requires the original APK and a locally generated, exact-verified game module from the player-side Windows build kit. No game code is distributed in the host APK. Physical host test and public release pending.",
+  "description": "Grasshopper Manufacture’s Frog Minutes, recompiled by Killers’ Heaven for Android 13 and newer ARM64 devices. Select your original 1.0.2 APK and generate the native game locally on first launch. No separate module or game code is distributed.",
   "assets": [
     {
       "id": "original-apk",
@@ -23,23 +23,6 @@
       "delivery": {
         "mode": "in_app_picker",
         "filename": "jp.co.artnw.kaerugoogleplay-1.apk"
-      }
-    },
-    {
-      "id": "local-module",
-      "label": "Locally generated Frog Minutes game module (build it yourself; see HOST-ANDROID.md)",
-      "accepted": [
-        {
-          "sha1": "92b195aba6ea237435da41d101c48ee862833f9b",
-          "label": "Verified local module",
-          "format": "so"
-        }
-      ],
-      "zip_ok": false,
-      "romm": false,
-      "delivery": {
-        "mode": "in_app_picker",
-        "filename": "Frog-Minutes-Local-Module.so"
       }
     }
   ]

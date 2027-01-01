@@ -50,8 +50,22 @@ _Noreturn void fatal(const char *fmt, ...)
     __android_log_write(ANDROID_LOG_ERROR,"KH_FROG",b);
 #endif
     if (logfile) { fprintf(logfile, "fatal: %s\n", b); fflush(logfile); }
+#ifdef __ANDROID__
+    /* Preserve the triggering error before the isolated game process retires. */
+    extern char g_save_dir[1024];
+    if (g_save_dir[0]) {
+        char path[1100]; int n=snprintf(path,sizeof path,"%slast-error.txt",g_save_dir);
+        if(n>0 && n<(int)sizeof path) { FILE *receipt=fopen(path,"wb"); if(receipt){ fputs(b,receipt); fputc('\n',receipt); fflush(receipt); fclose(receipt); } }
+    }
+#endif
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Frog Minutes", b, NULL);
+#ifdef __ANDROID__
+    /* This is a fatal failure, not a successful game exit. Do not run native
+       global teardown while detached guest/Binder threads may still be active. */
+    fflush(stderr); _Exit(EXIT_FAILURE);
+#else
     exit(1);
+#endif
 }
 
 /* JNI entry points, from the lifter's jni.inc */
@@ -169,6 +183,8 @@ int main(int argc, char **argv)
     if (background) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
 #ifdef __ANDROID__
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"1");
+    /* Process WILL_ENTER_BACKGROUND before a task can be removed. */
+    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE,"0");
 #endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) fatal("SDL_Init: %s", SDL_GetError());
     {
@@ -327,12 +343,22 @@ int main(int argc, char **argv)
         if (!g_offscreen) gl_present_guest(win, g_screen_w, g_screen_h);
         gl_swap();
     }
+    LOG("save: begin game checkpoint");
     call_entry(c, "MainActivity_NDKsaveState", 0, NULL);
+    LOG("save: game checkpoint returned");
     call_entry(c, "MainActivity_NDKonPause", 0, NULL);
     if (g_quit_requested) LOG("quit: the game called finish at frame %d", frame);
     LOG("exit");
 #ifdef __ANDROID__
-    if (!frog_egl_workers_shutdown()) LOG("Android EGL workers still active at shutdown; process will be retired");
+    extern bool frog_guest_workers_shutdown(void);
+    bool threads_stopped=frog_guest_workers_shutdown();
+    bool egl_stopped=frog_egl_workers_shutdown();
+    if (!threads_stopped || !egl_stopped) {
+        /* The guest save and pause have already completed. Retire this dedicated
+           game process rather than destroying live SDL objects under workers. */
+        LOG("normal exit: guest workers still active; retiring isolated game process after save/pause");
+        fflush(NULL); _Exit(EXIT_SUCCESS);
+    }
 #endif
     SDL_Quit();
     return 0;
