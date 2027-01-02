@@ -232,6 +232,32 @@ void gl_present_guest(SDL_Window *win, int w, int h)
     p_glBlitFramebuffer(0, 0, w, h, v.x, bottom, v.x + v.w, bottom + v.h,
                         GL_COLOR_BUFFER_BIT, GL_LINEAR);
 
+#ifndef __ANDROID__
+    extern int kh_pad_visible,kh_pad_touching;
+    extern float kh_pad_x,kh_pad_y;
+    if(kh_pad_visible){
+        GLint old_box[4];glGetIntegerv(GL_SCISSOR_BOX,old_box);
+        int cx=v.x+1+(int)((v.w-3)*kh_pad_x);
+        int cy=bottom+v.h-2-(int)((v.h-3)*kh_pad_y);
+        int radius=v.h/90;if(radius<5)radius=5;if(radius>18)radius=18;
+        glEnable(GL_SCISSOR_TEST);
+        for(int dy=-radius;dy<=radius;dy++){
+            int yy=cy+dy;if(yy<bottom||yy>=bottom+v.h)continue;
+            for(int dx=-radius;dx<=radius;dx++){
+                int xx=cx+dx;if(xx<v.x||xx>=v.x+v.w)continue;
+                int rr=dx*dx+dy*dy;
+                if(rr>radius*radius||rr<(radius-3)*(radius-3))continue;
+                if(rr>(radius-1)*(radius-1))glClearColor(0,0,0,1);
+                else if(kh_pad_touching)glClearColor(.65f,.87f,.47f,1);
+                else glClearColor(1,1,1,1);
+                glScissor(xx,yy,1,1);glClear(GL_COLOR_BUFFER_BIT);
+            }
+        }
+        glScissor(old_box[0],old_box[1],old_box[2],old_box[3]);
+        glDisable(GL_SCISSOR_TEST);
+    }
+#endif
+
     glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
     glColorMask(color_mask[0], color_mask[1], color_mask[2], color_mask[3]);
     if (scissor) glEnable(GL_SCISSOR_TEST);

@@ -18,8 +18,12 @@ public final class FrogLauncherActivity extends Activity {
     private static final long SIZE=37237512L;
     private static final String SHA="9B6398514B5FF2205688FC777DE8CB23FC978EA94590F90ADFBA54358DEF6C4E";
     private static final int FILE=21, TREE=22;
+    private final FrogKeys keys = new FrogKeys("launcher");
     private final ExecutorService io=Executors.newSingleThreadExecutor();
-    private boolean ready, busy, shown, moduleReady;
+    private boolean ready, busy, shown, moduleReady, promptedThisSession;
+    private Uri pendingSelection;
+    private boolean pendingTree;
+    private int pendingFlags;
     private Button play, change, rescan, options;
     private native String generate(String stdlib,String nativeDir,String working);
     private native String compileModule(String working);
@@ -27,9 +31,22 @@ public final class FrogLauncherActivity extends Activity {
     private android.content.SharedPreferences prefs;
     private File original() { return new File(getFilesDir(),"original.apk"); }
     private File saves() { return new File(getFilesDir(),"saves"); }
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (keys.blocksBack(event)) return true;
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_A) {
+            event = new KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(),
+                    KeyEvent.KEYCODE_DPAD_CENTER, event.getRepeatCount(), event.getMetaState(),
+                    event.getDeviceId(), event.getScanCode(), event.getFlags(), event.getSource());
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    private boolean dialogKey(DialogInterface dialog, int ignored, KeyEvent event) {
+        return keys.blocksBack(event);
+    }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs=getSharedPreferences("options",MODE_PRIVATE);
+        promptedThisSession=state!=null&&state.getBoolean("pickerPromptedThisSession",false);
         if(prefs.contains("gain"))prefs.edit().remove("gain").apply();
         if (state==null) {
             ImageView splash=new ImageView(this);
@@ -48,7 +65,11 @@ public final class FrogLauncherActivity extends Activity {
             new Handler(Looper.getMainLooper()).postDelayed(()->{if(!isFinishing()) menu();},3000);
         } else menu();
     }
-    @Override protected void onResume(){super.onResume();if(!shown||busy)return;File f=new File(saves(),"last-error.txt");if(f.isFile()&&f.length()<=4096&&f.lastModified()>prefs.getLong("lastErrorSeen",0)){try{String msg=new String(Files.readAllBytes(f.toPath()),java.nio.charset.StandardCharsets.UTF_8);prefs.edit().putLong("lastErrorSeen",f.lastModified()).apply();new AlertDialog.Builder(this).setTitle("Last game error").setMessage(msg).setPositiveButton("OK",null).show();}catch(Exception ignored){}}}
+    @Override protected void onResume(){super.onResume();if(!shown||busy)return;File f=new File(saves(),"last-error.txt");if(f.isFile()&&f.length()<=4096&&f.lastModified()>prefs.getLong("lastErrorSeen",0)){try{String msg=new String(Files.readAllBytes(f.toPath()),java.nio.charset.StandardCharsets.UTF_8);prefs.edit().putLong("lastErrorSeen",f.lastModified()).apply();new AlertDialog.Builder(this).setTitle("Last game error").setMessage(msg).setPositiveButton("OK",null).setOnKeyListener(this::dialogKey).show();}catch(Exception ignored){}}}
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean("pickerPromptedThisSession",promptedThisSession);
+        super.onSaveInstanceState(state);
+    }
     @Override protected void onDestroy() { io.shutdown(); super.onDestroy(); }
     private int dp(int n) { return (int)(n*getResources().getDisplayMetrics().density+.5f); }
     private Button item(LinearLayout body,String label,Runnable action) {
@@ -65,8 +86,12 @@ public final class FrogLauncherActivity extends Activity {
         ImageView logo=new ImageView(this);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER); logo.setImageResource(R.drawable.kh_wordmark);
         body.addView(logo,new LinearLayout.LayoutParams(-1,dp(62)));
-        TextView title=new TextView(this); title.setText("FROG MINUTES  /  KLRS-014");
+        TextView title=new TextView(this); title.setText("FROG MINUTES  /  KLRS-014  /  0.2.0-alpha");
         title.setTextSize(20); title.setTextColor(0xffffffff); body.addView(title);
+        TextView controls = new TextView(this);
+        controls.setText("In the pond, press Start + Select + L1 or use Android Back to save and return.");
+        controls.setTextColor(0xffdddddd);
+        body.addView(controls);
         status=new TextView(this); status.setTextColor(0xffffffff); status.setPadding(0,dp(5),0,dp(5));
         body.addView(status);
         play=item(body,"Start game",()->verifyAndPlay());
@@ -98,7 +123,9 @@ public final class FrogLauncherActivity extends Activity {
                 if(launch&&validGame&&validModule){
                     if(!saves().isDirectory()&&!saves().mkdirs()){update("Could not open private save folder");return;}
                     startActivity(new Intent(this,FrogGameActivity.class).putExtra("aspect43",prefs.getBoolean("aspect43",false)).putExtra("fill",prefs.getBoolean("fill",false)).putExtra("enhanced",prefs.getBoolean("enhanced",false)).putExtra("mute",prefs.getBoolean("mute",false)));
-                }else if(!validGame&&!prefs.contains("prompted")){prefs.edit().putBoolean("prompted",true).apply();choose();}
+                }else if(drainSelection()){
+                    return;
+                }else if(!validGame&&!promptedThisSession){promptedThisSession=true;choose();}
             });
         });
     }
@@ -123,6 +150,7 @@ public final class FrogLauncherActivity extends Activity {
     private void verifyAndPlay(){verify(true);}
     private void choose() {
         new AlertDialog.Builder(this).setTitle("Choose game files")
+          .setOnKeyListener(this::dialogKey)
           .setItems(new String[]{"Select original APK","Select a folder (includes nested folders)"},(d,n)->pick(n==0?FILE:TREE)).show();
     }
     private void pick(int request) {
@@ -137,14 +165,51 @@ public final class FrogLauncherActivity extends Activity {
         super.onActivityResult(request,result,data);
         if((request!=FILE&&request!=TREE)||result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
-        try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
-        importInput(uri,request==TREE,true);
+        pendingSelection=uri;pendingTree=request==TREE;pendingFlags=data.getFlags();
+        drainSelection();
+    }
+    private boolean drainSelection(){
+        if(pendingSelection==null||busy||!shown||isFinishing()||isDestroyed())return false;
+        Uri u=pendingSelection; boolean tree=pendingTree; int flags=pendingFlags;
+        pendingSelection=null;importInput(u,tree,true,flags);return true;
+    }
+    private boolean hasReadGrant(Uri u){
+        try{for(UriPermission p:getContentResolver().getPersistedUriPermissions())
+            if(u.equals(p.getUri())&&p.isReadPermission())return true;
+        }catch(Exception ignored){}
+        return false;
+    }
+    private void releaseReadGrant(Uri u){
+        try{if(hasReadGrant(u))getContentResolver().releasePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
+    }
+    // Validate using the picker result's temporary grant first. Invalid/cancelled selections never take a persistent grant.
+    // Keep the old selection until the replacement grant and preference commit both succeed.
+    private boolean rememberVerifiedInput(Uri u,boolean tree,int flags){
+        String previous=prefs.getString("location",null);boolean previousTree=prefs.getBoolean("tree",false);
+        Uri old=previous==null?null:Uri.parse(previous);boolean alreadyHeld=hasReadGrant(u);
+        if(!alreadyHeld){
+            if((flags&Intent.FLAG_GRANT_READ_URI_PERMISSION)==0||(flags&Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)==0)return false;
+            try{getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){return false;}
+        }
+        if(!hasReadGrant(u))return false;
+        if(!prefs.edit().putString("location",u.toString()).putBoolean("tree",tree).commit()){
+            android.content.SharedPreferences.Editor restore=prefs.edit();
+            if(previous==null)restore.remove("location").remove("tree");else restore.putString("location",previous).putBoolean("tree",previousTree);
+            boolean restored=restore.commit();
+            // On ambiguous preference persistence keep the grant rather than invalidating the stored location.
+            if(restored&&!alreadyHeld&&!u.equals(old))releaseReadGrant(u);
+            return false;
+        }
+        if(old!=null&&!old.equals(u))releaseReadGrant(old);
+        return true;
     }
     private void rescan(){
         String u=prefs.getString("location",null); if(u==null){choose();return;}
-        importInput(Uri.parse(u),prefs.getBoolean("tree",false),false);
+        Uri uri=Uri.parse(u);
+        if(!hasReadGrant(uri)){update("Saved location is no longer accessible. Choose game files again; verified cached files and saves are retained.");choose();return;}
+        importInput(uri,prefs.getBoolean("tree",false),false,0);
     }
-    private void importInput(Uri u,boolean tree,boolean remember) {
+    private void importInput(Uri u,boolean tree,boolean remember,int flags) {
         if(busy)return;busy=true;update("Verifying original APK…");
         io.execute(()->{
             boolean good=false;
@@ -153,11 +218,14 @@ public final class FrogLauncherActivity extends Activity {
                 else good=copyExact(u);
             }catch(Exception ignored){}
             boolean success=good;
+            boolean remembered=!remember||(success&&rememberVerifiedInput(u,tree,flags));
             boolean existing=check(original());
             runOnUiThread(()->{
                 if(isFinishing()||isDestroyed())return;
-                if(success&&remember)prefs.edit().putString("location",u.toString()).putBoolean("tree",tree).apply();
-                busy=false;moduleReady=LocalModule.verify(this);ready=existing;update(success?(moduleReady?"Original APK and generated game verified":"APK verified; Start game to compile locally."):(existing?"Selection did not match; previous file retained":"No matching original APK found. Try selecting the APK directly."));
+                busy=false;moduleReady=LocalModule.verify(this);ready=existing;
+                String message=success?(moduleReady?"Original APK and generated game verified":"APK verified; Start game to compile locally."):(existing?"Selection did not match; previous file retained":"No matching original APK found. Try selecting the APK directly.");
+                if(success&&!remembered)message+=" Location not saved; choose again to enable rescan.";
+                update(message);drainSelection();
             });
         });
     }
@@ -220,9 +288,10 @@ public final class FrogLauncherActivity extends Activity {
         Spinner aspect=new Spinner(this);aspect.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"16:9 (original)","4:3 (native game & HUD)"}));aspect.setSelection(prefs.getBoolean("aspect43",false)?1:0);body.addView(aspect);
         TextView scaleLabel=new TextView(this);scaleLabel.setText("Screen scaling");body.addView(scaleLabel);
         Spinner scale=new Spinner(this);scale.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Fit (preserve aspect)","Fill (stretch to screen)"}));scale.setSelection(prefs.getBoolean("fill",false)?1:0);body.addView(scale);
-        CheckBox enhanced=new CheckBox(this);enhanced.setText("2× enhanced sprites (experimental)");enhanced.setChecked(prefs.getBoolean("enhanced",false));body.addView(enhanced);
+        CheckBox enhanced=new CheckBox(this);enhanced.setText("2x enhanced sprites (experimental)");enhanced.setChecked(prefs.getBoolean("enhanced",false));body.addView(enhanced);
         CheckBox mute=new CheckBox(this);mute.setText("Mute audio");mute.setChecked(prefs.getBoolean("mute",false));body.addView(mute);
         new AlertDialog.Builder(this).setTitle("Options").setView(body)
+         .setOnKeyListener(this::dialogKey)
          .setPositiveButton("Save",(d,w)->prefs.edit().putBoolean("aspect43",aspect.getSelectedItemPosition()==1).putBoolean("fill",scale.getSelectedItemPosition()==1).putBoolean("enhanced",enhanced.isChecked()).putBoolean("mute",mute.isChecked()).apply())
          .setNeutralButton("Reset defaults",(d,w)->prefs.edit().putBoolean("aspect43",false).putBoolean("fill",false).putBoolean("enhanced",false).putBoolean("mute",false).apply())
          .setNegativeButton("Cancel",null).show();

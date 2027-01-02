@@ -134,6 +134,8 @@ static int map_window_pointer(SDL_Window *win, float *x, float *y)
     return frog_map_pointer(v, w, h, pixel_w, pixel_h, g_screen_w, g_screen_h, x, y);
 }
 
+#include "desktop_pad.h"
+
 int main(int argc, char **argv)
 {
     int muted = 0, background = 0, max_frames = 0, fullscreen = 0;
@@ -187,6 +189,9 @@ int main(int argc, char **argv)
     SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE,"0");
 #endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) fatal("SDL_Init: %s", SDL_GetError());
+#ifndef __ANDROID__
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) LOG("controller unavailable: %s", SDL_GetError());
+#endif
     {
         char lp[1024];
         extern const char *save_dir(void);
@@ -272,6 +277,9 @@ int main(int argc, char **argv)
             case SDL_EVENT_WILL_ENTER_BACKGROUND: LOG("Android background: save and return to launcher"); running=0; break;
 #endif
             case SDL_EVENT_KEY_DOWN:
+#ifndef __ANDROID__
+                if(!e.key.repeat&&e.key.scancode==SDL_SCANCODE_SPACE&&kh_armed)kh_key_tap=1;
+#endif
                 if (!e.key.repeat && escape_return && e.key.key == SDLK_ESCAPE) { running=0; break; }
                 if (!e.key.repeat && e.key.key == SDLK_F11) {
                     bool is_fullscreen = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
@@ -280,6 +288,9 @@ int main(int argc, char **argv)
                 }
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+#ifndef __ANDROID__
+                if(e.button.button==SDL_BUTTON_LEFT){kh_pad_suspend(c);kh_mouse_down=1;}
+#endif
                 float x = e.button.x, y = e.button.y;
                 if (e.button.button == SDL_BUTTON_LEFT && !down && map_window_pointer(win, &x, &y)) {
                     uint32_t t[3] = {fbits(x), fbits(y), 0};
@@ -291,6 +302,9 @@ int main(int argc, char **argv)
                 break;
             }
             case SDL_EVENT_MOUSE_MOTION: {
+#ifndef __ANDROID__
+                if(SDL_fabsf(e.motion.xrel)+SDL_fabsf(e.motion.yrel)>=4.0f)kh_pad_suspend(c);
+#endif
                 float x = e.motion.x, y = e.motion.y;
                 if (down && map_window_pointer(win, &x, &y)) {
                     frog_drag_move(x,y,&raw_x,&raw_y,&last_x,&last_y,drag_gain,g_screen_w,g_screen_h);
@@ -302,6 +316,10 @@ int main(int argc, char **argv)
             case SDL_EVENT_MOUSE_BUTTON_UP:
             case SDL_EVENT_WINDOW_FOCUS_LOST:
             case SDL_EVENT_WINDOW_RESIZED:
+#ifndef __ANDROID__
+                if(e.type!=SDL_EVENT_MOUSE_BUTTON_UP||e.button.button==SDL_BUTTON_LEFT)kh_mouse_down=0;
+                if(e.type!=SDL_EVENT_MOUSE_BUTTON_UP)kh_pad_suspend(c);
+#endif
                 if (down && (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WINDOW_RESIZED || e.button.button == SDL_BUTTON_LEFT)) {
                     if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
                         float x = e.button.x, y = e.button.y;
@@ -314,6 +332,10 @@ int main(int argc, char **argv)
                 break;
             }
         }
+#ifndef __ANDROID__
+        if(running&&!n_taps&&!g_offscreen&&kh_pad_step(c,win))running=0;
+        if(!running||g_quit_requested)kh_pad_release(c);
+#endif
         /* --tap=FRAME:X,Y / --drag=FRAME:X1,Y1,X2,Y2: scripted touches fed
          * straight to the game (began; for a drag, moves over len frames;
          * ended), so test runs need no OS input */
@@ -344,6 +366,9 @@ int main(int argc, char **argv)
         gl_swap();
     }
     LOG("save: begin game checkpoint");
+#ifndef __ANDROID__
+    kh_pad_close(c);
+#endif
     call_entry(c, "MainActivity_NDKsaveState", 0, NULL);
     LOG("save: game checkpoint returned");
     call_entry(c, "MainActivity_NDKonPause", 0, NULL);

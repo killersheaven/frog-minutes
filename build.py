@@ -91,6 +91,11 @@ def find_lib(prefix,name):
     if not matches:raise SystemExit("Required SDL3 shared library not found.")
     return matches[0]
 
+def check_linux_opengl(prefix):
+    # Some SDKs ship SDL3 built without OpenGL. The game window needs it.
+    if b"libGL.so" not in find_lib(prefix,"libSDL3.so.0.4.14").read_bytes():
+        raise SystemExit("This SDL3 was built without OpenGL. Use --sdl-source with the official SDL 3.4.14 source, or an SDL3 that has OpenGL.")
+
 def copy_brand(dest,out):
     for name in ("kh_splash.png","kh_splash_43.png","kh_wordmark.png"):
         shutil.copyfile(ROOT/"brand"/name,dest/name)
@@ -104,7 +109,7 @@ def windows_bundle(out,build,sdl):
     source=re.sub(r'const string ExeHash="[A-F0-9]+";',f'const string ExeHash="{digest(exe).upper()}";',source)
     source=re.sub(r'const string DllHash="[A-F0-9]+";',f'const string DllHash="{digest(dll).upper()}";',source)
     source=source.replace("FrogMinutesPrivateQA","FrogMinutes").replace('"test-saves"','"saves"').replace("bool muted=true","bool muted=false").replace('GetValue("Mute",1)','GetValue("Mute",0)').replace("mu.Checked=true","mu.Checked=false").replace("Mute audio (QA)","Mute audio")
-    source=source.replace('Text="Frog Minutes | Killers\' Heaven";','Text="Frog Minutes | Killers\' Heaven";Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);')
+    source=source.replace('Text="Frog Minutes 0.2.0-alpha | Killers\' Heaven";','Text="Frog Minutes 0.2.0-alpha | Killers\' Heaven";Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);')
     cs=out/"Launcher-local.cs";cs.write_text(source,encoding="utf-8")
     csc=pathlib.Path(os.environ.get("WINDIR","C:/Windows"))/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     if not csc.is_file():csc=pathlib.Path(tool("csc"))
@@ -152,7 +157,7 @@ def android_bundle(a,out,build,sdl,ndk,bt,jar):
     if len(password)<6:raise SystemExit("Signing password must contain at least six characters.")
     env=dict(os.environ,KH_LOCAL_KEY_PASS=password)
     if not key.exists():run([tool("keytool"),"-genkeypair","-keystore",key,"-storetype","PKCS12","-storepass:env","KH_LOCAL_KEY_PASS","-keypass:env","KH_LOCAL_KEY_PASS","-alias","frog-local","-dname","CN=Frog Minutes Local Build","-keyalg","RSA","-keysize","2048","-validity","3650"],env)
-    apk=local/"Frog-Minutes-v0.1.0-alpha-local.apk"
+    apk=local/"Frog-Minutes-v0.2.0-alpha-local.apk"
     run([bttool("apksigner"),"sign","--ks",key,"--ks-key-alias","frog-local","--ks-pass","env:KH_LOCAL_KEY_PASS","--key-pass","env:KH_LOCAL_KEY_PASS","--v1-signing-enabled","false","--v2-signing-enabled","true","--v3-signing-enabled","true","--out",apk,aligned],env)
     run([bttool("apksigner"),"verify",apk]);run([bttool("zipalign"),"-c","-P","16","4",apk])
     return local
@@ -182,6 +187,7 @@ def main():
     ndk=bt=jar=None
     if a.platform=="android":_,ndk,bt,jar=android_tools()
     sdl=prepare_sdl(a,out,a.platform,ndk)
+    if a.platform=="linux":check_linux_opengl(sdl)
     build=out/"native-build";opts=[f"-DFROG_GENERATED_DIR={gen}",f"-DSDL3_DIR={find_sdl_config(sdl)}"]
     if a.platform=="android":opts += [f"-DCMAKE_TOOLCHAIN_FILE={ndk/'build/cmake/android.toolchain.cmake'}","-DANDROID_ABI=arm64-v8a","-DANDROID_PLATFORM=android-33"]
     elif a.platform=="windows":opts += ["-DCMAKE_C_COMPILER=clang","-DCMAKE_CXX_COMPILER=clang++"]

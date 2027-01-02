@@ -3,7 +3,7 @@
 Requires a genuine local Linux runtime; no game payload included.
 """
 from __future__ import annotations
-import argparse, hashlib, json, os, pathlib, subprocess, sys
+import argparse, hashlib, json, os, pathlib, subprocess, sys, tempfile
 from dataclasses import dataclass, asdict
 
 HERE=pathlib.Path(__file__).resolve().parent
@@ -51,16 +51,77 @@ def verify(p):
     except OSError:return False
 
 def find_folder(folder):
-    visited=0
-    for base,dirs,files in os.walk(folder,followlinks=False):
-        depth=len(pathlib.Path(base).relative_to(folder).parts)
-        if depth>=8:dirs[:]=[]
-        for name in files:
-            visited+=1
-            if visited>512:return None
-            p=pathlib.Path(base)/name
-            if name.lower().endswith(".apk") and verify(p):return p
+    # Only explicitly chosen local roots. Count directories and files, not just files.
+    try:
+        folder=pathlib.Path(folder).expanduser()
+        if folder.is_symlink() or not folder.is_dir():return None
+        root=folder.resolve(strict=True)
+        pending=[(root,0)]; visited=0
+        while pending:
+            current,depth=pending.pop()
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    visited+=1
+                    if visited>512:return None
+                    if entry.is_symlink():continue
+                    p=pathlib.Path(entry.path)
+                    if not p.resolve(strict=True).is_relative_to(root):continue
+                    if entry.is_dir(follow_symlinks=False) and depth<8:pending.append((p,depth+1))
+                    elif entry.is_file(follow_symlinks=False) and p.suffix.lower()==".apk" and verify(p):return p
+    except (OSError,ValueError,RuntimeError):return None
     return None
+
+def config_paths():
+    cfg=pathlib.Path(os.environ.get("XDG_CONFIG_HOME",pathlib.Path.home()/".config"))/"killersheaven"/"frogminutes"
+    saves=pathlib.Path(os.environ.get("XDG_DATA_HOME",pathlib.Path.home()/".local/share"))/"killersheaven"/"frogminutes"/"saves"
+    return cfg/"launcher.json",saves
+
+class SelectionStore:
+    def __init__(self,config):
+        self.config=pathlib.Path(config)
+        try: self.data=json.loads(self.config.read_text(encoding="utf-8"))
+        except (OSError,ValueError):self.data={}
+        if not isinstance(self.data,dict):self.data={}
+        self.options=load_options(self.data.get("options",{}) if isinstance(self.data.get("options"),dict) else {})
+        self.game=pathlib.Path(self.data["game"]) if isinstance(self.data.get("game"),str) and self.data["game"] else None
+        self.folder=pathlib.Path(self.data["folder"]) if isinstance(self.data.get("folder"),str) and self.data["folder"] else None
+    def commit(self,game,folder,options=None):
+        options=self.options if options is None else options
+        payload={"game":str(game) if game else None,"folder":str(folder) if folder else None,"options":asdict(options)}
+        temp=None
+        try:
+            self.config.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+            fd,name=tempfile.mkstemp(prefix=".launcher-",suffix=".tmp",dir=self.config.parent)
+            temp=pathlib.Path(name)
+            with os.fdopen(fd,"w",encoding="utf-8") as f:
+                json.dump(payload,f);f.flush();os.fsync(f.fileno())
+            os.replace(temp,self.config)
+        except (OSError,ValueError):
+            if temp is not None:
+                try:temp.unlink(missing_ok=True)
+                except OSError:pass
+            return False
+        self.game,self.folder,self.options,self.data=game,folder,options,payload
+        return True
+    def select_file(self,path):
+        try:p=pathlib.Path(path).expanduser().resolve(strict=True)
+        except (OSError,ValueError,RuntimeError):return False
+        return verify(p) and self.commit(p,None)
+    def select_folder(self,path):
+        try:
+            r=pathlib.Path(path).expanduser()
+            if r.is_symlink():return False
+            r=r.resolve(strict=True)
+        except (OSError,ValueError,RuntimeError):return False
+        p=find_folder(r)
+        return p is not None and self.commit(p,r)
+    def rescan(self):
+        if self.folder is not None:
+            p=find_folder(self.folder)
+            return p is not None and (p==self.game or self.commit(p,self.folder))
+        return self.game is not None and verify(self.game)
+    def reset(self):return self.commit(None,None)
+    def set_options(self,o):return self.commit(self.game,self.folder,o)
 
 def splash_name(w,h,saved=None):
     four=saved if saved is not None else h>0 and w/h<1.54
@@ -87,42 +148,51 @@ def self_test():
     print("Linux launcher option forwarding/defaults PASS")
 
 def terminal_menu(runtime):
-    """Local smoke-test fallback when the optional Tk toolkit is missing."""
-    o=Options(); selected=None
-    saves=pathlib.Path(os.environ.get("XDG_DATA_HOME",pathlib.Path.home()/".local/share"))/"killersheaven"/"frogminutes"/"saves"
+    config,saves=config_paths();state=SelectionStore(config)
     print("FROG MINUTES | RECOMPILED BY KILLERS' HEAVEN, 2026")
-    print("Tk graphical launcher unavailable; local terminal test menu.")
-    while True:
-        print("1 Start game  |  2 Choose original APK  |  3 Choose custom folder")
-        print("4 Game aspect  |  5 Screen Fit/Fill  |  6 Resolution  |  7 Mouse speed")
-        print("8 Sprites  |  9 Fullscreen  |  M Mute  |  Q Quit")
-        print(f"Current: {'4:3' if o.aspect43 else '16:9'} / {'Fill' if o.fill else 'Fit'} / {o.resolution} / {o.drag}%")
-        try: choice=input("Choose: ").strip().lower()
-        except (EOFError,KeyboardInterrupt):return
-        if choice=="q":return
-        if choice=="1":
-            if not runtime.is_file() or selected is None or not verify(selected):print("Select a verified original APK and genuine Linux runtime first.");continue
-            saves.mkdir(parents=True,exist_ok=True,mode=0o700)
-            subprocess.call(argv(runtime.resolve(),selected,saves,o),cwd=str(runtime.resolve().parent))
-        elif choice=="2":
-            p=pathlib.Path(input("Original APK path: ")).expanduser()
-            if verify(p):selected=p;print("Original APK verified.")
-            else:print("No matching APK; previous selection retained.")
-        elif choice=="3":
-            p=find_folder(pathlib.Path(input("Custom folder path: ")).expanduser())
-            if p:selected=p;print("Original APK verified.")
-            else:print("No matching APK; previous selection retained.")
-        elif choice=="4":o.aspect43=not o.aspect43
-        elif choice=="5":o.fill=not o.fill
-        elif choice=="6":
-            print(", ".join(RESOLUTIONS));v=input("Resolution: ").strip()
-            if v in RESOLUTIONS:o.resolution=v
-        elif choice=="7":
-            print(", ".join(map(str,GAINS)));v=input("Mouse speed: ").strip()
-            if v.isdigit() and int(v) in GAINS:o.drag=int(v)
-        elif choice=="8":o.enhanced=not o.enhanced
-        elif choice=="9":o.fullscreen=not o.fullscreen
-        elif choice=="m":o.mute=not o.mute
+    print("Tk graphical launcher unavailable; local terminal menu.")
+    def select():
+        mode=input("Choose original APK (F), custom folder (D), or cancel: ").strip().lower()
+        if mode not in ("f","d"):return
+        name=input("Original APK path or chosen folder: ").strip()
+        if not name:return
+        ok=state.select_file(name) if mode=="f" else state.select_folder(name)
+        print("Original APK verified." if ok else "Selection not saved; previous selection retained.")
+    try:
+        if not state.rescan():select()
+        while True:
+            o=load_options(asdict(state.options));print("1 Start | 2 Change game files | 3 Rescan | 4 Reset selection")
+            print("5 Aspect | 6 Fit/Fill | 7 Resolution | 8 Mouse speed | 9 Sprites | F Fullscreen | M Mute | Q Quit")
+            print(f"Current: {'4:3' if o.aspect43 else '16:9'} / {'Fill' if o.fill else 'Fit'} / {o.resolution} / {o.drag}%")
+            choice=input("Choose: ").strip().lower()
+            if choice=="q":return
+            if choice=="1":
+                if not runtime.is_file() or state.game is None or not verify(state.game):print("Select a verified original APK and local runtime first.");continue
+                try:
+                    saves.mkdir(parents=True,exist_ok=True,mode=0o700)
+                    subprocess.call(argv(runtime.resolve(),state.game,saves,o),cwd=str(runtime.resolve().parent))
+                except OSError:print("Could not launch local game.")
+                continue
+            if choice=="2":select();continue
+            if choice=="3":print("Original APK verified." if state.rescan() else "No verified APK found; previous selection retained.");continue
+            if choice=="4":
+                if input("Reset game selection only? Saves stay unchanged. (y/N): ").strip().lower()=="y":
+                    print("Selection reset." if state.reset() else "Could not save selection change.")
+                continue
+            if choice=="5":o.aspect43=not o.aspect43
+            elif choice=="6":o.fill=not o.fill
+            elif choice=="7":
+                print(", ".join(RESOLUTIONS));v=input("Resolution: ").strip()
+                if v in RESOLUTIONS:o.resolution=v
+            elif choice=="8":
+                print(", ".join(map(str,GAINS)));v=input("Mouse speed: ").strip()
+                if v.isdigit() and int(v) in GAINS:o.drag=int(v)
+            elif choice=="9":o.enhanced=not o.enhanced
+            elif choice=="f":o.fullscreen=not o.fullscreen
+            elif choice=="m":o.mute=not o.mute
+            else:continue
+            if not state.set_options(o):print("Options not saved; previous settings retained.")
+    except (EOFError,KeyboardInterrupt):return
 
 def main():
     ap=argparse.ArgumentParser()
@@ -133,42 +203,37 @@ def main():
     try: import tkinter as tk
     except ImportError: terminal_menu(args.runtime);return
     from tkinter import ttk,filedialog,messagebox
-    cfg=pathlib.Path(os.environ.get("XDG_CONFIG_HOME",pathlib.Path.home()/".config"))/"killersheaven"/"frogminutes"
-    saves=pathlib.Path(os.environ.get("XDG_DATA_HOME",pathlib.Path.home()/".local/share"))/"killersheaven"/"frogminutes"/"saves"
-    config=cfg/"launcher.json"
-    try: data=json.loads(config.read_text(encoding="utf-8"))
-    except (OSError,ValueError):data={}
-    if not isinstance(data,dict):data={}
-    o=load_options(data.get("options",{}) if isinstance(data.get("options"),dict) else {})
-    selected=pathlib.Path(data["game"]) if isinstance(data.get("game"),str) else None
-    root=tk.Tk();root.title("Frog Minutes | Killers' Heaven");root.geometry("800x640");root.minsize(600,500)
+    config,saves=config_paths();state=SelectionStore(config)
+    state.rescan()
+    data=state.data;o=state.options
+    root=tk.Tk();root.title("Frog Minutes 0.2.0-alpha | Killers' Heaven");root.geometry("800x700");root.minsize(600,590)
     root.configure(bg="#191919")
-    def persist():
-        cfg.mkdir(parents=True,exist_ok=True,mode=0o700)
-        temp=cfg/".launcher.tmp"
-        fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
-        with os.fdopen(fd,"w",encoding="utf-8") as f:json.dump({"game":str(selected) if selected else None,"options":asdict(o)},f)
-        os.replace(temp,config)
     def refresh():
-        good=selected is not None and verify(selected)
+        good=state.game is not None and verify(state.game)
         status.set("Verified original game file" if good else "Choose your original Frog Minutes APK")
-        if not args.runtime.is_file():
-            status.set(status.get()+" | Linux runtime not built")
+        if not args.runtime.is_file():status.set(status.get()+" | Linux runtime not built")
         start.configure(state="normal" if good and args.runtime.is_file() else "disabled")
     def choose_file():
-        nonlocal selected
         name=filedialog.askopenfilename(title="Select original Frog Minutes APK",filetypes=[("Android APK","*.apk"),("All files","*")])
         if not name:return
-        p=pathlib.Path(name)
-        if verify(p):selected=p;persist();refresh()
-        else:messagebox.showerror("Game files","This file is not the verified original APK; previous selection retained.")
+        if not state.select_file(name):messagebox.showerror("Game files","Selection could not be verified or saved. Previous selection retained.")
+        refresh()
     def choose_folder():
-        nonlocal selected
         name=filedialog.askdirectory(title="Select game folder (includes nested folders)")
         if not name:return
-        p=find_folder(pathlib.Path(name))
-        if p:selected=p;persist();refresh()
-        else:messagebox.showerror("Game files","No matching original APK found. Choose the APK directly.")
+        if not state.select_folder(name):messagebox.showerror("Game files","No verified APK found or selection could not be saved. Previous selection retained.")
+        refresh()
+    def rescan():
+        if not state.rescan():messagebox.showerror("Game files","No verified APK found. Choose the file or folder again.")
+        refresh()
+    def reset():
+        if messagebox.askyesno("Game files","Reset game selection only? Saved progress is unchanged."):
+            if not state.reset():messagebox.showerror("Game files","Selection could not be reset.")
+            refresh()
+    def prompt():
+        choice=messagebox.askyesnocancel("Game files","Choose original APK (Yes), custom folder (No), or cancel.")
+        if choice is True:choose_file()
+        elif choice is False:choose_folder()
     def options():
         nonlocal o
         win=tk.Toplevel(root);win.title("Options");win.transient(root);win.grab_set()
@@ -185,13 +250,15 @@ def main():
             aspect.set("16:9 (original)");scaling.set("Fit (preserve aspect)");resolution.set("1280x720");drag.set("100");enhanced.set(False);mute.set(False);full.set(False);ja.set(False)
         def save():
             nonlocal o
-            o=Options(aspect.get().startswith("4:3"),scaling.get().startswith("Fill"),resolution.get(),int(drag.get()),enhanced.get(),mute.get(),full.get(),ja.get());persist();win.destroy()
+            new=Options(aspect.get().startswith("4:3"),scaling.get().startswith("Fill"),resolution.get(),int(drag.get()),enhanced.get(),mute.get(),full.get(),ja.get())
+            if state.set_options(new):o=new;win.destroy()
+            else:messagebox.showerror("Options","Options could not be saved; previous settings retained.")
         buttons=ttk.Frame(win);buttons.pack(pady=10);ttk.Button(buttons,text="Reset defaults",command=reset).pack(side="left");ttk.Button(buttons,text="Apply",command=save).pack(side="left");ttk.Button(buttons,text="Cancel",command=win.destroy).pack(side="left")
     def launch():
-        if selected is None or not verify(selected) or not args.runtime.is_file():refresh();return
+        if state.game is None or not verify(state.game) or not args.runtime.is_file():refresh();return
         try:
             saves.mkdir(parents=True,exist_ok=True,mode=0o700)
-            p=subprocess.Popen(argv(args.runtime.resolve(),selected,saves,o),cwd=str(args.runtime.resolve().parent))
+            p=subprocess.Popen(argv(args.runtime.resolve(),state.game,saves,o),cwd=str(args.runtime.resolve().parent))
         except OSError:messagebox.showerror("Frog Minutes","Could not start the local Linux runtime.");return
         root.withdraw()
         def poll():
@@ -205,11 +272,69 @@ def main():
         nonlocal start,status
         status=tk.StringVar();ttk.Label(root,textvariable=status).pack(pady=14)
         start=ttk.Button(root,text="Start game",command=launch);start.pack(fill="x",padx=50,pady=3)
-        for label,fn in (("Change game file",choose_file),("Choose custom folder",choose_folder),("Options",options),("Quit",root.destroy)):
-            ttk.Button(root,text=label,command=fn).pack(fill="x",padx=50,pady=3)
+        menu_buttons=[start]
+        for label,fn in (("Change game file",choose_file),("Choose custom folder",choose_folder),("Rescan game files",rescan),("Reset game selection",reset),("Options",options),("Quit",root.destroy)):
+            b=ttk.Button(root,text=label,command=fn);b.pack(fill="x",padx=50,pady=3);menu_buttons.append(b)
         ttk.Label(root,text="Frog Minutes © 2013 Planet G Co.,Ltd. / Grasshopper Manufacture\nIndependent fan project; not affiliated with the original rights holders.",justify="center").pack(pady=15)
+        ttk.Label(root,text="Keyboard in game: WASD or arrow keys move the cursor, Space tap, hold Left Shift to drag, Esc saves and returns.").pack()
+        ttk.Label(root,text="Controller: D-pad/A menu; stick/A/RT in game. Start+Select+L1 saves and returns.").pack()
         refresh()
-        if selected is None:root.after(150,choose_file)
+        if state.game is None or not verify(state.game):root.after(150,prompt)
+        # SDL bundled alongside the local runtime. Do not load a system substitute.
+        try:
+            import ctypes as C
+            lib=C.CDLL(str(HERE/"libSDL3.so.0"))
+            def bind(name,restype,*args):
+                fn=getattr(lib,name);fn.restype=restype;fn.argtypes=args;return fn
+            init=bind("SDL_InitSubSystem",C.c_bool,C.c_uint32)
+            update=bind("SDL_UpdateGamepads",None)
+            get=bind("SDL_GetGamepads",C.POINTER(C.c_uint32),C.POINTER(C.c_int))
+            free=bind("SDL_free",None,C.c_void_p)
+            op=bind("SDL_OpenGamepad",C.c_void_p,C.c_uint32)
+            close=bind("SDL_CloseGamepad",None,C.c_void_p)
+            connected=bind("SDL_GamepadConnected",C.c_bool,C.c_void_p)
+            button=bind("SDL_GetGamepadButton",C.c_bool,C.c_void_p,C.c_int)
+            quit_sub=bind("SDL_QuitSubSystem",None,C.c_uint32)
+            if not init(0x2000):raise RuntimeError("SDL gamepad init failed")
+            pad=None;previous=0;armed=False
+            def poll_pad():
+                nonlocal pad,previous,armed
+                if not root.winfo_exists():return
+                update()
+                if pad and not connected(pad):close(pad);pad=None;armed=False
+                if not pad:
+                    n=C.c_int();ids=get(C.byref(n))
+                    try:
+                        for i in range(n.value if ids else 0):
+                            pad=op(ids[i])
+                            if pad:break
+                    finally:
+                        if ids:free(ids)
+                    armed=False
+                bits=sum((1<<i) for i,bid in enumerate((11,12,13,14,0)) if pad and button(pad,bid))
+                active=root.state()=="normal" and root.grab_current() is None and root.focus_displayof() is not None and root.focus_displayof().winfo_toplevel()==root
+                if not active:armed=False
+                elif not armed:armed=bits==0
+                else:
+                    rise=bits&~previous
+                    enabled=[b for b in menu_buttons if "disabled" not in b.state()]
+                    if rise and enabled:
+                        selected=root.focus_get()
+                        if selected not in enabled:enabled[0].focus_set()
+                        elif rise&16:selected.invoke()
+                        elif rise&15:
+                            i=enabled.index(selected)
+                            enabled[(i+(-1 if rise&5 else 1))%len(enabled)].focus_set()
+                previous=bits
+                if root.winfo_exists():root.after(35,poll_pad)
+            root.after(35,poll_pad)
+            def finish_pad(event):
+                nonlocal pad
+                if event.widget==root:
+                    if pad:close(pad);pad=None
+                    quit_sub(0x2000)
+            root.bind("<Destroy>",finish_pad,add="+")
+        except (OSError,AttributeError,RuntimeError):pass
     start=None;status=None
     splash=tk.Label(root,text="Killers' Heaven\nFROG MINUTES\nRECOMPILED BY KILLERS' HEAVEN, 2026",bg="#191919",fg="#f0e9da",font=("TkDefaultFont",24,"bold"))
     saved_aspect=o.aspect43 if isinstance(data.get("options"),dict) and "aspect43" in data["options"] else None
